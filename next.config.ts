@@ -7,6 +7,8 @@ const nextConfig: NextConfig = {
   },
   cacheComponents: true,
   partialPrefetching: true,
+  // O driver mssql/tedious usa APIs do Node (sockets TCP); carregamos via require nativo.
+  serverExternalPackages: ["mssql"],
   turbopack: {
     rules: {
       "*.css": {

@@ -1,0 +1,12 @@
+# SQL Server local para testar o monitor (opcional).
+# Em Mac com Apple Silicon a imagem roda emulada (amd64) via Rosetta.
+services:
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    container_name: dbperf-mssql
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:-DbPerf_Local_123!}"
+    ports:
+      - "1433:1433"
