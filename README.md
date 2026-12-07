@@ -29,18 +29,54 @@ npm install
 npm run dev
 ```
 
-Abra http://localhost:3000 e clique em **Conexão** (ou vá direto em http://localhost:3000/conexao). Preencha servidor, porta, usuário, senha e banco, use **Testar conexão** e depois **Salvar e conectar**. A troca vale na hora, sem reiniciar.
+Abra http://localhost:3000 e clique em **Conexão** (ou vá direto em http://localhost:3000/conexao). Preencha servidor, porta, usuário, senha e banco, use **Testar conexão** e depois **Salvar e conectar**.
 
-- A configuração salva fica em `.data/connection.json`, **em texto puro, com a senha** (aplicação de teste). O diretório está no `.gitignore`.
-- Se nada foi salvo pela tela, o app usa as variáveis do `.env.local` (veja `.env.example`).
+- A conexão fica salva **só no seu navegador** (localStorage), e cada pessoa usa a sua. O servidor não grava nada.
+- A cada atualização o navegador envia a conexão para `POST /api/locks`. O servidor conecta no banco, consulta e devolve o retrato, reaproveitando a conexão enquanto estiver ativo.
+- O navegador não consegue falar direto com o SQL Server (protocolo TDS/TCP), por isso a consulta passa pelo servidor do Next.js.
+- **Esquecer conexão**, na tela de conexão, apaga os dados do navegador.
 
-O JSON bruto do monitor fica em http://localhost:3000/api/locks.
+## Publicando com Docker
 
-### SQL Server local (opcional)
+Sobe só o monitor (o banco é externo e é informado na tela de conexão):
 
 ```bash
-docker compose up -d   # sobe SQL Server 2022 na porta 1433 (sa / DbPerf_Local_123!)
+docker compose up -d --build
 ```
+
+- Acesse em http://localhost:8080, ou de outra máquina da rede em `http://IP-DESTA-MAQUINA:8080`.
+- Outra porta: `APP_PORT=9000 docker compose up -d`.
+- Reinicia sozinho junto com o Docker (`restart: unless-stopped`).
+- Para atualizar depois de mudar o código: `docker compose up -d --build` de novo.
+
+No campo **Servidor** da tela de conexão, dentro do container `localhost` é o próprio container:
+
+| Onde está o banco | O que colocar em Servidor |
+| --- | --- |
+| Outro servidor / endereço na rede ou internet | o nome ou IP normal (ex.: `sql.empresa.com`) |
+| Rodando direto nesta máquina (fora do Docker) | `host.docker.internal` |
+
+> O app não tem login. A senha fica só no navegador de quem a digitou, mas qualquer pessoa que acesse o app pode usá-lo para tentar conectar em qualquer SQL Server alcançável a partir dele. Ok para teste.
+
+### SQL Server de teste (opcional)
+
+```bash
+docker compose --profile banco-teste up -d   # SQL Server 2022 na porta 1433 (sa / DbPerf_Local_123!)
+```
+
+Na tela de conexão do monitor em Docker, use `host.docker.internal` como servidor.
+
+## Publicando na Vercel
+
+1. Suba o projeto para um repositório no GitHub.
+2. Em https://vercel.com, clique em **Add New → Project**, importe o repositório e clique em **Deploy**. Não precisa de variáveis de ambiente.
+3. Abra a URL gerada, vá em **Conexão** e informe o banco.
+
+Cuidados:
+
+- **O banco precisa ser acessível pela internet.** A Vercel não alcança banco em rede interna/VPN.
+- **Firewall do banco:** a Vercel não tem IP de saída fixo nos planos comuns. Se o banco libera acesso por IP, vai ser preciso liberar geral (ok para banco de teste).
+- **Região:** as funções rodam por padrão nos EUA. Se o banco está no Brasil, em *Project Settings → Functions → Function Region* escolha **São Paulo (gru1)**. Cada atualização faz várias consultas, e a distância soma.
 
 ## Testando com um lock
 
@@ -56,13 +92,14 @@ O arquivo [scripts/simular-lock.sql](scripts/simular-lock.sql) tem o passo a pas
 
 | Arquivo | Papel |
 | --- | --- |
-| [lib/connection-settings.ts](lib/connection-settings.ts) | Lê/grava a configuração de conexão (`.data/connection.json`, com fallback para o `.env.local`). |
-| [lib/db.ts](lib/db.ts) | Pool de conexão `mssql`; recria o pool quando a configuração muda. Também testa uma conexão avulsa. |
-| [app/conexao/](app/conexao/) | Tela de conexão (formulário + Server Action que testa e salva). |
+| [lib/connection-settings.ts](lib/connection-settings.ts) | Tipo e validação dos dados de conexão (usado no navegador e no servidor). |
+| [lib/connection-storage.ts](lib/connection-storage.ts) | Guarda/lê a conexão no localStorage do navegador. |
+| [lib/db.ts](lib/db.ts) | Pools `mssql`, um por conexão recebida, reaproveitados (até 5). Também testa uma conexão avulsa. |
+| [app/conexao/](app/conexao/) | Tela de conexão: formulário e Server Action que só **testa** (quem salva é o navegador). |
 | [lib/locks/queries.ts](lib/locks/queries.ts) | Queries nas DMVs. Todas rodam com `READ UNCOMMITTED` + `LOCK_TIMEOUT 3000` para o monitor não ficar preso no próprio lock que está investigando. |
 | [lib/locks/snapshot.ts](lib/locks/snapshot.ts) | Executa as queries e resolve ids para nomes de tabela/índice em cada banco. |
 | [lib/locks/analyze.ts](lib/locks/analyze.ts) | Lógica pura: monta a árvore de bloqueio, marca o recurso disputado e gera o diagnóstico. |
-| [app/api/locks/route.ts](app/api/locks/route.ts) | `GET /api/locks`: snapshot em JSON (sempre dinâmico, sem cache). |
+| [app/api/locks/route.ts](app/api/locks/route.ts) | `POST /api/locks` com `{ connection }`: snapshot em JSON (sem cache). |
 | [app/components/lock-monitor.tsx](app/components/lock-monitor.tsx) | Tela com atualização automática. |
 
 DMVs usadas:

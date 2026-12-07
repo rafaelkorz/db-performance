@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { useStoredConnection } from "@/lib/connection-storage";
 import { formatDuration, formatMs } from "@/lib/format";
 import type {
   LockApiError,
@@ -32,10 +33,19 @@ type State =
 export function LockMonitor() {
   const [state, setState] = useState<State>({ status: "loading" });
   const [paused, setPaused] = useState(false);
+  // undefined: ainda lendo o navegador; null: nenhuma conexão salva
+  const conn = useStoredConnection();
 
   const load = useCallback(async (signal?: AbortSignal) => {
+    if (!conn) return;
     try {
-      const res = await fetch("/api/locks", { cache: "no-store", signal });
+      const res = await fetch("/api/locks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ connection: conn }),
+        cache: "no-store",
+        signal,
+      });
       const body = await res.json();
       if (!res.ok) {
         setState((prev) => ({
@@ -54,10 +64,10 @@ export function LockMonitor() {
         last: prev.status === "ok" ? prev.data : prev.status === "error" ? prev.last : undefined,
       }));
     }
-  }, []);
+  }, [conn]);
 
   useEffect(() => {
-    if (paused) return;
+    if (paused || !conn) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
@@ -71,9 +81,15 @@ export function LockMonitor() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [paused, load]);
+  }, [paused, load, conn]);
 
-  const data = state.status === "ok" ? state.data : state.status === "error" ? state.last : undefined;
+  const data = !conn
+    ? undefined
+    : state.status === "ok"
+      ? state.data
+      : state.status === "error"
+        ? state.last
+        : undefined;
 
   return (
     <div className="mx-auto w-full max-w-6xl px-6 py-8">
@@ -88,6 +104,8 @@ export function LockMonitor() {
                 {" · "}
                 {data.server.edition}
               </>
+            ) : conn ? (
+              <>SQL Server em {conn.server}</>
             ) : (
               "SQL Server"
             )}
@@ -109,18 +127,19 @@ export function LockMonitor() {
           </button>
           <button
             onClick={() => load()}
-            className="rounded-md bg-zinc-900 px-3 py-1.5 font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
+            disabled={!conn}
+            className="rounded-md bg-zinc-900 disabled:opacity-50 px-3 py-1.5 font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
           >
             Atualizar
           </button>
         </div>
       </header>
 
-      {state.status === "error" && state.error.code === "NOT_CONFIGURED" && (
+      {conn === null && (
         <div className="mt-8 rounded-lg border border-zinc-300 bg-zinc-50 p-8 text-center dark:border-zinc-700 dark:bg-zinc-900">
           <p className="text-lg font-semibold">Nenhuma conexão configurada</p>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Informe os dados do SQL Server que o monitor deve observar.
+            Informe os dados do SQL Server que o monitor deve observar. Eles ficam salvos só neste navegador.
           </p>
           <Link
             href="/conexao"
@@ -131,7 +150,7 @@ export function LockMonitor() {
         </div>
       )}
 
-      {state.status === "error" && state.error.code !== "NOT_CONFIGURED" && (
+      {conn && state.status === "error" && (
         <div className="mt-6 rounded-lg border border-red-300 bg-red-50 p-4 text-sm dark:border-red-900 dark:bg-red-950/40">
           <p className="font-semibold text-red-800 dark:text-red-300">Falha ao consultar o banco</p>
           <p className="mt-1 font-mono text-red-700 dark:text-red-400">{state.error.error}</p>
@@ -156,7 +175,9 @@ export function LockMonitor() {
         </div>
       ))}
 
-      {state.status === "loading" && <p className="mt-10 text-zinc-500">Conectando ao SQL Server…</p>}
+      {conn && state.status === "loading" && (
+        <p className="mt-10 text-zinc-500">Conectando a {conn.server}…</p>
+      )}
 
       {data && (
         <>

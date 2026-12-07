@@ -1,4 +1,5 @@
 import type sql from "mssql";
+import type { ConnectionSettings } from "@/lib/connection-settings";
 import { getPool } from "@/lib/db";
 import {
   BLOCKING_SESSIONS_SQL,
@@ -16,8 +17,10 @@ import {
 } from "./analyze";
 import type { LockSnapshot, ServerInfo } from "./types";
 
-export async function captureLockSnapshot(): Promise<LockSnapshot> {
-  const pool = await getPool();
+export async function captureLockSnapshot(
+  settings: ConnectionSettings,
+): Promise<LockSnapshot> {
+  const pool = await getPool(settings);
   const warnings: string[] = [];
 
   const [serverResult, sessionsResult] = await Promise.all([

@@ -1,7 +1,19 @@
-# SQL Server local para testar o monitor (opcional).
-# Em Mac com Apple Silicon a imagem roda emulada (amd64) via Rosetta.
+# Sobe só o monitor:            docker compose up -d --build
+# Acesse:                       http://localhost:8080  (ou http://IP-DA-MAQUINA:8080 na rede)
+# Outra porta:                  APP_PORT=9000 docker compose up -d
 services:
+  app:
+    build: .
+    image: db-performance
+    container_name: dbperf-app
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:3000"
+
+  # SQL Server de TESTE (opcional). Não sobe por padrão.
+  # Para subir: docker compose --profile banco-teste up -d
   mssql:
+    profiles: ["banco-teste"]
     image: mcr.microsoft.com/mssql/server:2022-latest
     platform: linux/amd64
     container_name: dbperf-mssql

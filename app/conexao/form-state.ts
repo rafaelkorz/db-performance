@@ -1,8 +1,7 @@
 import type { SettingsField } from "@/lib/connection-settings";
 import type { ServerInfo } from "@/lib/locks/types";
 
-export type ConnectionFormState =
-  | { status: "idle" }
+export type ConnectionTestResult =
   | {
       status: "error";
       message: string;

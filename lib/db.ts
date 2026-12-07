@@ -1,16 +1,7 @@
 import sql from "mssql";
-import {
-  loadSettings,
-  type ConnectionSettings,
-} from "@/lib/connection-settings";
+import type { ConnectionSettings } from "@/lib/connection-settings";
 import { SERVER_INFO_SQL } from "@/lib/locks/queries";
 import type { ServerInfo } from "@/lib/locks/types";
-
-export class MissingConfigError extends Error {
-  constructor() {
-    super("Nenhuma conexão configurada. Preencha os dados do banco na tela de conexão.");
-  }
-}
 
 function toMssqlConfig(s: ConnectionSettings): sql.config {
   return {
@@ -33,42 +24,45 @@ function toMssqlConfig(s: ConnectionSettings): sql.config {
   };
 }
 
-type PoolEntry = { key: string; pool: Promise<sql.ConnectionPool> };
+/** Quantos pools (conexões distintas) manter abertos ao mesmo tempo. */
+const MAX_POOLS = 5;
 
-// Mantém um único pool entre recargas do dev server (HMR recria os módulos).
-const globalForDb = globalThis as unknown as { __mssqlPool?: PoolEntry };
+// Um pool por configuração de conexão, reaproveitado entre requisições enquanto
+// o processo (ou a instância serverless) estiver vivo. Fica em globalThis para
+// sobreviver às recargas do dev server.
+const globalForDb = globalThis as unknown as {
+  __mssqlPools?: Map<string, Promise<sql.ConnectionPool>>;
+};
+const pools: Map<string, Promise<sql.ConnectionPool>> = (globalForDb.__mssqlPools ??=
+  new Map());
 
-/**
- * Pool da conexão configurada. Se a configuração mudar (tela de conexão),
- * o pool antigo é fechado e um novo é criado na próxima chamada.
- */
-export async function getPool(): Promise<sql.ConnectionPool> {
-  const settings = await loadSettings();
-  if (!settings) throw new MissingConfigError();
-
-  const key = JSON.stringify(settings.values);
-  const current = globalForDb.__mssqlPool;
-  if (current && current.key !== key) {
-    globalForDb.__mssqlPool = undefined;
-    current.pool.then((p) => p.close()).catch(() => {});
+export function getPool(settings: ConnectionSettings): Promise<sql.ConnectionPool> {
+  const key = JSON.stringify(settings);
+  const existing = pools.get(key);
+  if (existing) {
+    // move para o fim: o Map funciona como LRU (o primeiro é o menos usado)
+    pools.delete(key);
+    pools.set(key, existing);
+    return existing;
   }
 
-  if (!globalForDb.__mssqlPool) {
-    const pool = new sql.ConnectionPool(toMssqlConfig(settings.values));
-    const entry: PoolEntry = {
-      key,
-      pool: pool.connect().catch((err) => {
-        // Falhou ao conectar: descarta para tentar de novo na próxima requisição.
-        if (globalForDb.__mssqlPool === entry) globalForDb.__mssqlPool = undefined;
-        throw err;
-      }),
-    };
-    pool.on("error", () => {
-      if (globalForDb.__mssqlPool === entry) globalForDb.__mssqlPool = undefined;
-    });
-    globalForDb.__mssqlPool = entry;
+  const pool = new sql.ConnectionPool(toMssqlConfig(settings));
+  const connecting = pool.connect().catch((err) => {
+    // Falhou ao conectar: descarta para tentar de novo na próxima requisição.
+    if (pools.get(key) === connecting) pools.delete(key);
+    throw err;
+  });
+  pool.on("error", () => {
+    if (pools.get(key) === connecting) pools.delete(key);
+  });
+  pools.set(key, connecting);
+
+  while (pools.size > MAX_POOLS) {
+    const [oldestKey, oldest] = pools.entries().next().value!;
+    pools.delete(oldestKey);
+    oldest.then((p) => p.close()).catch(() => {});
   }
-  return globalForDb.__mssqlPool.pool;
+  return connecting;
 }
 
 /** Abre uma conexão avulsa com os dados informados, consulta o servidor e fecha. */

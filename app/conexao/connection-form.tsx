@@ -1,63 +1,100 @@
 "use client";
 
-import { useActionState, useState } from "react";
-import type { ConnectionSettings, SettingsSource } from "@/lib/connection-settings";
-import { submitConnection } from "./actions";
-import type { ConnectionFormState } from "./form-state";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { validateSettings, type ConnectionSettings } from "@/lib/connection-settings";
+import {
+  clearConnection,
+  saveConnection,
+  useStoredConnection,
+} from "@/lib/connection-storage";
+import { testConnectionAction } from "./actions";
+import type { ConnectionTestResult } from "./form-state";
 
 type FormValues = Omit<ConnectionSettings, "port"> & { port: string };
 
 const DEFAULTS: FormValues = {
-  server: "localhost",
+  server: "",
   port: "1433",
-  user: "sa",
+  user: "",
   password: "",
   database: "master",
   encrypt: false,
   trustServerCertificate: true,
 };
 
-const SOURCE_TEXT: Record<SettingsSource, string> = {
-  tela: "Usando a configuração salva por esta tela.",
-  env: "Usando os valores do .env.local. Ao salvar aqui, esta configuração passa a ter prioridade.",
-};
+export function ConnectionForm() {
+  const stored = useStoredConnection();
+  if (stored === undefined) {
+    return <p className="text-sm text-zinc-500">Carregando configuração…</p>;
+  }
+  // key: ao esquecer a conexão, o formulário reinicia com os valores padrão
+  return <ConnectionFormFields key={stored ? "salva" : "vazia"} initial={stored} />;
+}
 
-export function ConnectionForm({
-  initial,
-  source,
-}: {
-  initial: ConnectionSettings | null;
-  source: SettingsSource | null;
-}) {
+function ConnectionFormFields({ initial }: { initial: ConnectionSettings | null }) {
+  const router = useRouter();
   const [values, setValues] = useState<FormValues>(() =>
     initial ? { ...initial, port: String(initial.port) } : DEFAULTS,
   );
   const [showPassword, setShowPassword] = useState(false);
-  const [intent, setIntent] = useState<"test" | "save">("test");
-  // Esconde o resultado anterior assim que algum campo muda (ele deixa de valer).
-  const [resultFresh, setResultFresh] = useState(true);
-  const [state, formAction, pending] = useActionState<ConnectionFormState, FormData>(
-    submitConnection,
-    { status: "idle" },
-  );
+  const [pending, setPending] = useState<"test" | "save" | null>(null);
+  const [result, setResult] = useState<ConnectionTestResult | null>(null);
 
   const set = <K extends keyof FormValues>(key: K, value: FormValues[K]) => {
     setValues((v) => ({ ...v, [key]: value }));
-    setResultFresh(false);
+    setResult(null); // o resultado anterior deixa de valer
   };
   const fieldError = (name: keyof ConnectionSettings) =>
-    state.status === "error" && resultFresh ? state.fieldErrors?.[name] : undefined;
+    result?.status === "error" ? result.fieldErrors?.[name] : undefined;
+
+  /** Testa no servidor; em "save", se conectou, guarda neste navegador e volta ao monitor. */
+  async function run(intent: "test" | "save") {
+    setPending(intent);
+    setResult(null);
+    try {
+      const outcome = await testConnectionAction(values);
+      const parsed = validateSettings(values);
+      if (intent === "save" && outcome.status === "success" && parsed.ok) {
+        saveConnection(parsed.values);
+        router.push("/");
+        return;
+      }
+      setResult(outcome);
+    } catch (err) {
+      setResult({ status: "error", message: (err as Error).message });
+    } finally {
+      setPending(null);
+    }
+  }
 
   return (
     <form
-      action={formAction}
-      onSubmit={() => setResultFresh(true)}
+      onSubmit={(e) => {
+        e.preventDefault();
+        const submitter = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+        run(submitter?.value === "save" ? "save" : "test");
+      }}
       className="space-y-6"
       noValidate
     >
-      <p className="text-sm text-zinc-500 dark:text-zinc-400">
-        {source ? SOURCE_TEXT[source] : "Nenhuma conexão configurada ainda."}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-zinc-500 dark:text-zinc-400">
+        <span>
+          {initial
+            ? "Conexão salva neste navegador."
+            : "Nenhuma conexão salva neste navegador."}{" "}
+          Os dados ficam só aqui (localStorage) e vão ao servidor apenas para cada consulta.
+        </span>
+        {initial && (
+          <button
+            type="button"
+            onClick={() => clearConnection()}
+            className="font-medium text-red-700 hover:underline dark:text-red-400"
+          >
+            Esquecer conexão
+          </button>
+        )}
+      </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_8rem]">
         <Field label="Servidor" error={fieldError("server")} hint={"Nome ou IP. Para instância nomeada use HOST\\INSTANCIA (a porta é ignorada)."}>
@@ -142,35 +179,31 @@ export function ConnectionForm({
         />
       </fieldset>
 
-      {resultFresh && !pending && <Result state={state} />}
+      {result && <Result state={result} />}
 
       <div className="flex flex-wrap gap-3 border-t border-zinc-200 pt-6 dark:border-zinc-800">
         <button
           type="submit"
-          name="intent"
           value="test"
-          disabled={pending}
-          onClick={() => setIntent("test")}
+          disabled={pending !== null}
           className="rounded-md border border-zinc-300 px-4 py-2 text-sm font-medium hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
         >
-          {pending && intent === "test" ? "Testando…" : "Testar conexão"}
+          {pending === "test" ? "Testando…" : "Testar conexão"}
         </button>
         <button
           type="submit"
-          name="intent"
           value="save"
-          disabled={pending}
-          onClick={() => setIntent("save")}
+          disabled={pending !== null}
           className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
         >
-          {pending && intent === "save" ? "Conectando…" : "Salvar e conectar"}
+          {pending === "save" ? "Conectando…" : "Salvar e conectar"}
         </button>
       </div>
     </form>
   );
 }
 
-function Result({ state }: { state: ConnectionFormState }) {
+function Result({ state }: { state: ConnectionTestResult }) {
   if (state.status === "success") {
     const s = state.server;
     return (

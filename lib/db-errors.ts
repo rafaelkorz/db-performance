@@ -1,4 +1,3 @@
-import { MissingConfigError } from "@/lib/db";
 import type { LockApiError } from "@/lib/locks/types";
 
 /** Traduz erros do driver em mensagem + dica de como resolver. */
@@ -6,9 +5,6 @@ export function describeDbError(err: unknown): LockApiError {
   const message = err instanceof Error ? err.message : String(err);
   const code = (err as { code?: string } | null)?.code;
 
-  if (err instanceof MissingConfigError) {
-    return { error: message, code: "NOT_CONFIGURED" };
-  }
   if (code === "ELOGIN") {
     return { error: message, hint: "Usuário ou senha inválidos." };
   }

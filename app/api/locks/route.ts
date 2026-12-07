@@ -1,21 +1,27 @@
-import { connection } from "next/server";
-import { MissingConfigError } from "@/lib/db";
+import { validateSettings } from "@/lib/connection-settings";
 import { describeDbError } from "@/lib/db-errors";
 import { captureLockSnapshot } from "@/lib/locks/snapshot";
+import type { LockApiError } from "@/lib/locks/types";
 
-export async function GET() {
-  // Sempre em tempo de requisição: nunca pré-renderizar nem cachear o snapshot.
-  await connection();
+/**
+ * POST /api/locks  { connection: ConnectionSettings }
+ * A conexão vem do navegador (localStorage) em cada chamada; POST para a
+ * senha não aparecer em URL/logs de acesso. Handlers POST nunca são cacheados.
+ */
+export async function POST(request: Request) {
+  const body = (await request.json().catch(() => null)) as { connection?: unknown } | null;
+  const parsed = validateSettings(body?.connection);
+  if (!parsed.ok) {
+    return json({ error: "Dados de conexão ausentes ou inválidos.", code: "INVALID_CONFIG" }, 400);
+  }
 
   try {
-    const snapshot = await captureLockSnapshot();
-    return Response.json(snapshot, {
-      headers: { "Cache-Control": "no-store" },
-    });
+    return json(await captureLockSnapshot(parsed.values), 200);
   } catch (err) {
-    return Response.json(describeDbError(err), {
-      status: err instanceof MissingConfigError ? 400 : 502,
-      headers: { "Cache-Control": "no-store" },
-    });
+    return json(describeDbError(err), 502);
   }
+}
+
+function json(data: object | LockApiError, status: number) {
+  return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 }

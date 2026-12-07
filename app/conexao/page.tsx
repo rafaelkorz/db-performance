@@ -1,8 +1,5 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { connection } from "next/server";
-import { Suspense } from "react";
-import { loadSettings } from "@/lib/connection-settings";
 import { ConnectionForm } from "./connection-form";
 
 export const metadata: Metadata = {
@@ -23,17 +20,8 @@ export default function ConexaoPage() {
         <p className="mt-1 mb-8 text-sm text-zinc-500 dark:text-zinc-400">
           Dados do banco que o monitor vai observar. Teste antes de salvar.
         </p>
-        <Suspense fallback={<p className="text-sm text-zinc-500">Carregando configuração…</p>}>
-          <CurrentSettings />
-        </Suspense>
+        <ConnectionForm />
       </div>
     </main>
   );
-}
-
-async function CurrentSettings() {
-  // A configuração muda em tempo de execução: ler a cada requisição.
-  await connection();
-  const loaded = await loadSettings();
-  return <ConnectionForm initial={loaded?.values ?? null} source={loaded?.source ?? null} />;
 }

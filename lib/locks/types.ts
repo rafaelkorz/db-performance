@@ -81,6 +81,6 @@ export type LockSnapshot = {
 export type LockApiError = {
   error: string;
   hint?: string;
-  /** NOT_CONFIGURED: ainda não há dados de conexão (nem na tela, nem no .env). */
-  code?: "NOT_CONFIGURED";
+  /** INVALID_CONFIG: os dados de conexão enviados são inválidos. */
+  code?: "INVALID_CONFIG";
 };

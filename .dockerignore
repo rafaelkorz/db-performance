@@ -1,0 +1,9 @@
+node_modules
+.next
+.git
+.env*
+yarn.lock
+npm-debug.log*
+Dockerfile
+docker-compose.yml
+.dockerignore
